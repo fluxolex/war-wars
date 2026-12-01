@@ -1,0 +1,21 @@
+{
+  "name": "War Wars",
+  "description": "Wieloosobowa gra strategiczna w przeglądarce – jeden punkt akcji dziennie, ostatni żywy wygrywa.",
+  "repository": "https://github.com/fluxolex/war-wars",
+  "keywords": ["game", "multiplayer", "strategy", "node", "socket.io"],
+  "stack": "heroku-24",
+  "buildpacks": [{ "url": "heroku/nodejs" }],
+  "formation": { "web": { "quantity": 1, "size": "basic" } },
+  "addons": [{ "plan": "heroku-postgresql:essential-0" }],
+  "env": {
+    "NODE_ENV": { "description": "Tryb produkcyjny (wyłącza logowanie deweloperskie).", "value": "production" },
+    "ALLOW_DEV_LOGIN": { "description": "Ustaw 1, aby włączyć szybkie logowanie testowe bez hasła (tylko do testów!).", "value": "0", "required": false },
+    "BASE_URL": { "description": "Publiczny adres gry, np. https://twoja-gra.herokuapp.com (opcjonalnie – domyślnie wykrywany automatycznie).", "required": false },
+    "GOOGLE_CLIENT_ID": { "description": "Logowanie przez Google (opcjonalne).", "required": false },
+    "GOOGLE_CLIENT_SECRET": { "description": "Logowanie przez Google (opcjonalne).", "required": false },
+    "FACEBOOK_CLIENT_ID": { "description": "Logowanie przez Facebook (opcjonalne).", "required": false },
+    "FACEBOOK_CLIENT_SECRET": { "description": "Logowanie przez Facebook (opcjonalne).", "required": false },
+    "DISCORD_CLIENT_ID": { "description": "Logowanie przez Discord (opcjonalne).", "required": false },
+    "DISCORD_CLIENT_SECRET": { "description": "Logowanie przez Discord (opcjonalne).", "required": false }
+  }
+}
