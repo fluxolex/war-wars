@@ -14,7 +14,10 @@ async function getPool() {
   if (!pool) {
     const { default: pg } = await import('pg');
     const local = /localhost|127\.0\.0\.1/.test(url);
-    pool = new pg.Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 2 });
+    // parametry SSL z adresu (np. ?sslmode=require z Neon/Supabase) nadpisałyby ustawienie poniżej – usuwamy je
+    const clean = new URL(url);
+    for (const k of ['sslmode', 'sslrootcert', 'channel_binding']) clean.searchParams.delete(k);
+    pool = new pg.Pool({ connectionString: clean.toString(), ssl: local ? false : { rejectUnauthorized: false }, max: 2 });
     await pool.query(`CREATE TABLE IF NOT EXISTS ww_snapshot (
       id INTEGER PRIMARY KEY, data BYTEA NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   }
