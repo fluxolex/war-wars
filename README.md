@@ -23,13 +23,22 @@ incognito, żeby grać samemu ze sobą.
 
 ## Uruchomienie na Heroku (jedno kliknięcie)
 
-Kliknij przycisk **Deploy to Heroku** powyżej, podaj nazwę aplikacji i zatwierdź. Heroku samo:
-- zbuduje aplikację (Node.js 22),
-- doda bazę **Heroku Postgres** (plan `essential-0`), w której gra trwale zapisuje stan,
-- uruchomi jeden dyno `web` (plan `basic` – działa bez usypiania, więc tury naliczają się punktualnie).
+Gra zapisuje swój stan w bazie Postgres. Heroku nie wymaga płatnej bazy – wystarczy darmowa baza z zewnątrz.
 
-Oba plany są płatne wg cennika Heroku. Gra musi działać na **jednym** dynie (stan gier jest trzymany w pamięci
-procesu i co kilka sekund zapisywany do Postgresa).
+**1. Załóż darmową bazę** (wystarczy jedna z opcji):
+- **[Neon](https://neon.tech)** – zarejestruj się, utwórz projekt, w *Connection Details* skopiuj *Connection string*
+  (zaczyna się od `postgresql://…`).
+- **[Supabase](https://supabase.com)** – utwórz projekt, wejdź w *Connect* i skopiuj *Session pooler* connection string,
+  wpisując w nim swoje hasło do bazy.
+
+Darmowe plany obu serwisów w zupełności wystarczą – gra zajmuje w bazie zwykle kilkaset kilobajtów.
+
+**2. Kliknij przycisk *Deploy to Heroku*** na górze tej strony, wklej skopiowany adres w pole `DATABASE_URL`
+i zatwierdź.
+
+Gra uruchamia się na dynie typu `eco` (najtańszy plan Heroku; Heroku nie ma już darmowych serwerów). Dyno `eco`
+usypia się po 30 minutach bez ruchu – po obudzeniu gra sama nadrabia zaległe tury, więc nikt nie traci punktów,
+najwyżej powiadomienia przychodzą z opóźnieniem. Gra musi działać na **jednym** dynie.
 
 Logowanie przez Google/Facebook/Discord włączysz, wpisując klucze w *Settings → Config Vars*; adres przekierowania
 to `https://<twoja-aplikacja>.herokuapp.com/auth/<google|facebook|discord>/callback`.

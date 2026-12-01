@@ -47,6 +47,10 @@ io.on('connection', (socket) => {
 
 startScheduler(autoStartLobby);
 
+if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) {
+  console.warn('UWAGA: brak DATABASE_URL – dane gry zostaną utracone przy restarcie serwera (np. na Heroku raz na dobę).');
+}
+
 const port = Number(process.env.PORT || 3000);
 server.listen(port, () => {
   console.log(`War Wars działa na http://localhost:${port}${devLoginEnabled() ? '  (logowanie deweloperskie włączone)' : ''}`);
