@@ -77,6 +77,15 @@ Email + hasło działa od razu. Logowanie przez serwisy zewnętrzne włącza si�
 | Gracz widzi, kto dał mu punkt | tak / nie |
 | Widać, kto Cię zaatakował | tak / nie |
 | Życia, startowy zasięg, startowe punkty, koszt zasięgu | liczby |
+| Hazard | wyłączony (domyślnie) / włączony – blackjack i ruletka za punkty akcji |
+
+### Kasyno (opcja „Hazard”)
+
+- **Blackjack** – stawka 2 pkt. Blackjack (as + figura/10) płaci 3:2, czyli +3 pkt; zwykła wygrana 1:1 (+2 pkt);
+  remis zwraca stawkę. Krupier dobiera do 17. Można dobrać, stanąć albo podwoić (dopłata 2 pkt, jedna karta).
+- **Ruletka europejska** (0–36) – dowolna stawka od 1 pkt: kolor, parzyste/nieparzyste, 1–18/19–36 płacą 1:1,
+  tuziny 2:1, pojedynczy numer 35:1. Zero przegrywa wszystkie zakłady poza numerem 0.
+- Wyniki widzi tylko grający gracz; gry rozliczają się od razu, także w trybie turowym.
 
 Tryb turowy rozlicza akcje w kolejności: zasięg → prezenty → ruchy (jeśli kilku graczy wchodzi na to samo pole,
 nikt nie wchodzi) → ataki (jednocześnie). Nieudane akcje zwracają punkty.

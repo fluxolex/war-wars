@@ -512,6 +512,8 @@ function settingsForm(s, editable, onSave) {
       C(chk('giftInRangeOnly'), 'Podarunek tylko w zasięgu'),
       C(chk('showGiftSender'), 'Gracz widzi, kto dał mu punkt'),
       C(chk('showAttacker'), 'Widać, kto Cię zaatakował')),
+    group('dice', 'Dodatki',
+      C(chk('gambling'), 'Hazard – blackjack i ruletka za punkty akcji')),
     editable ? h('div', { class: 'row' }, btn('save', 'Zapisz ustawienia', { onclick: () => {
       const out = { apIntervalMinutes: Number(ivVal.value) * Number(ivUnit.value), startAt: startAt.value ? new Date(startAt.value).toISOString() : null };
       for (const [k, input] of Object.entries(el)) out[k] = input.type === 'checkbox' ? input.checked : input.tagName === 'SELECT' ? input.value : Number(input.value);
@@ -608,6 +610,8 @@ const cellName = (x, y) => `${colName(x)}${y + 1}`;
 
 // ikona dla wpisu dziennika (na podstawie treści)
 function logIcon(text) {
+  if (/^Ruletka/.test(text)) return 'wheel';
+  if (/blackjack/i.test(text)) return 'cards';
   if (/wyeliminowan|poddał/.test(text)) return 'skull';
   if (/wygrywa|Remis/.test(text)) return 'trophy';
   if (/zaatakow|Zaatakowałeś/i.test(text)) return 'sword';
@@ -623,6 +627,7 @@ async function viewGame(app, id) {
   let { game } = await api(`/api/games/${id}`);
   let groups = [];
   const dmTargets = new Map(); // userId -> name (otwarte rozmowy prywatne)
+  const casinoUi = { tab: 'blackjack', bet: 'red', number: 17, amount: 1, busy: false };
   const boardWrap = h('section', { class: 'card board-card' });
   const side = h('div', { class: 'stack' });
   const top = h('div');
@@ -796,6 +801,7 @@ async function viewGame(app, id) {
             h('span', { class: 'cost' }, icon('zap'), a.cost),
             iconBtn('x', 'Anuluj', { onclick: () => api(`/api/games/${id}/cancel`, { qid: a.qid }).then((r) => { game = r.game; render(); }).catch(fail) }))))) : null)
         : card('eye', 'Obserwujesz tę grę', null),
+      renderCasino(),
       card('users', 'Gracze', h('span', { class: 'count' }, `${alive.length}/${game.players.length}`),
         h('div', { class: 'list' }, [...game.players].sort((a, b) => Number(b.alive) - Number(a.alive)).map((p) => h('div', { class: `item compact${p.alive ? '' : ' fallen'}` },
           h('span', { class: 'token sm', style: { '--c': p.color } }, initials(p.name)),
@@ -814,6 +820,90 @@ async function viewGame(app, id) {
           h('span', { class: 'log-ic' }, icon(logIcon(l.text))), h('span', { class: 'grow' }, l.text), h('time', {}, fmtTime(l.t)))))));
     updateTimer();
   }
+  // ---------- kasyno ----------
+  async function casino(body) {
+    if (casinoUi.busy) return;
+    casinoUi.busy = true;
+    try {
+      const r = await api(`/api/games/${id}/casino`, body);
+      game = r.game;
+    } catch (e) { fail(e); }
+    casinoUi.busy = false;
+    render();
+  }
+  const SUIT = { S: '♠', H: '♥', D: '♦', C: '♣' };
+  const playingCard = (code, i = 0) => {
+    if (!code) return h('div', { class: 'pcard back', style: { animationDelay: `${i * 70}ms` } });
+    const rank = code.slice(0, -1), suit = code.slice(-1);
+    return h('div', { class: `pcard${suit === 'H' || suit === 'D' ? ' red' : ''}`, style: { animationDelay: `${i * 70}ms` } },
+      h('span', { class: 'pc-r' }, rank), h('span', { class: 'pc-s' }, SUIT[suit]), h('span', { class: 'pc-r pc-flip' }, rank));
+  };
+  function renderBlackjack(m, bj) {
+    const playing = bj?.status === 'playing';
+    const hand = (label, cards, total) => h('div', { class: 'bj-hand' },
+      h('div', { class: 'bj-label' }, h('span', {}, label), cards ? h('span', { class: 'bj-total' }, total) : null),
+      h('div', { class: 'bj-cards' }, cards ? cards.map(playingCard) : h('div', { class: 'pcard ghost' })));
+    const RES = {
+      blackjack: ['Blackjack!', 'ok'], win: ['Wygrana', 'ok'], push: ['Remis', ''], lose: ['Przegrana', 'bad'], bust: ['Fura – ponad 21', 'bad'],
+    };
+    const res = bj && !playing ? RES[bj.result] : null;
+    const net = bj && !playing ? bj.payout - bj.bet : 0;
+    return h('div', { class: 'casino-pane' },
+      h('div', { class: 'bj-table' },
+        hand('Krupier', bj?.dealer, bj?.dealerTotal),
+        res ? h('div', { class: `bj-result ${res[1]}` }, h('b', {}, res[0]), h('span', {}, net > 0 ? `+${net} pkt` : net < 0 ? `${net} pkt` : 'zwrot stawki')) : h('div', { class: 'bj-divider' }),
+        hand('Ty', bj?.player, bj?.playerTotal)),
+      playing ? h('div', { class: 'row' },
+        btn('plus', 'Dobierz', { class: 'grow', disabled: casinoUi.busy, onclick: () => casino({ game: 'blackjack', action: 'hit' }) }),
+        btn('check', 'Stój', { class: 'ghost grow', disabled: casinoUi.busy, onclick: () => casino({ game: 'blackjack', action: 'stand' }) }),
+        bj.player.length === 2 ? btn('chevronsUp', `Podwój · ${bj.bet}`, { class: 'ghost', disabled: casinoUi.busy || m.ap < bj.bet, onclick: () => casino({ game: 'blackjack', action: 'double' }) }) : null)
+        : btn('cards', bj ? 'Rozdaj ponownie · 2 pkt' : 'Rozdaj · 2 pkt', { class: 'block', disabled: casinoUi.busy || m.ap < 2, onclick: () => casino({ game: 'blackjack', action: 'deal' }) }),
+      h('p', { class: 'muted small' }, 'Stawka 2 pkt. Blackjack płaci 3:2 (+3 pkt), zwykła wygrana 1:1 (+2 pkt). Krupier dobiera do 17.'));
+  }
+  const ROUL = [
+    ['red', 'Czerwone', '1:1'], ['black', 'Czarne', '1:1'], ['even', 'Parzyste', '1:1'], ['odd', 'Nieparzyste', '1:1'],
+    ['low', '1–18', '1:1'], ['high', '19–36', '1:1'], ['dozen1', '1–12', '2:1'], ['dozen2', '13–24', '2:1'], ['dozen3', '25–36', '2:1'],
+    ['number', 'Numer', '35:1'],
+  ];
+  const ball = (spin, big) => h('span', { class: `rball ${spin.color}${big ? ' big' : ''}` }, spin.n);
+  function renderRoulette(m, spins) {
+    const last = spins[0];
+    const maxAmt = Math.max(1, m.ap);
+    casinoUi.amount = Math.min(Math.max(1, casinoUi.amount), maxAmt);
+    const numIn = h('input', { type: 'number', min: 0, max: 36, value: casinoUi.number, class: 'num-in', oninput: (e) => { casinoUi.number = Number(e.target.value); } });
+    const amtIn = h('input', { type: 'number', min: 1, max: maxAmt, value: casinoUi.amount, oninput: (e) => { casinoUi.amount = Number(e.target.value) || 1; } });
+    const step = (d) => { casinoUi.amount = Math.min(maxAmt, Math.max(1, casinoUi.amount + d)); amtIn.value = casinoUi.amount; };
+    const lastWon = last && last.payout > 0;
+    return h('div', { class: 'casino-pane' },
+      h('div', { class: 'r-result' },
+        last ? [ball(last, true), h('div', {}, h('b', { class: lastWon ? 'okc' : 'badc' }, lastWon ? `Wygrana +${last.payout - last.amount} pkt` : `Przegrana -${last.amount} pkt`),
+          h('div', { class: 'muted small' }, `Zakład: ${ROUL.find((r) => r[0] === last.bet)?.[1] ?? last.bet}${last.bet === 'number' ? ` ${last.number}` : ''} · ${last.amount} pkt`))]
+          : [h('span', { class: 'rball big green' }, icon('wheel')), h('div', { class: 'muted' }, 'Wybierz zakład i zakręć kołem.')]),
+      spins.length > 1 ? h('div', { class: 'r-history' }, spins.slice(1, 12).map((sp) => ball(sp))) : null,
+      h('div', { class: 'r-bets' }, ROUL.map(([k, label, pay]) => h('button', {
+        type: 'button', class: `r-bet r-${k}${casinoUi.bet === k ? ' active' : ''}`, onclick: () => { casinoUi.bet = k; render(); },
+      }, h('span', {}, label), h('small', {}, pay)))),
+      casinoUi.bet === 'number' ? h('label', { class: 'field' }, h('span', {}, 'Numer (0–36)'), numIn) : null,
+      h('div', { class: 'field' }, h('span', {}, 'Stawka (pkt)'),
+        h('div', { class: 'row nowrap' },
+          iconBtn('minus', 'Mniej', { class: 'boxed', onclick: () => step(-1) }), amtIn,
+          iconBtn('plus', 'Więcej', { class: 'boxed', onclick: () => step(1) }),
+          h('button', { class: 'ghost', onclick: () => { casinoUi.amount = maxAmt; amtIn.value = maxAmt; } }, 'Max'))),
+      btn('wheel', 'Zakręć', { class: 'block', disabled: casinoUi.busy || m.ap < 1, onclick: () => casino({ game: 'roulette', bet: casinoUi.bet, number: casinoUi.number, amount: casinoUi.amount }) }),
+      h('p', { class: 'muted small' }, 'Ruletka europejska (0–36). Zero przegrywa wszystkie zakłady poza numerem 0.'));
+  }
+  function renderCasino() {
+    const m = me();
+    if (!game.settings.gambling || !m || !game.casino) return null;
+    const canPlay = m.alive && game.status === 'running';
+    const tabs = h('div', { class: 'seg' }, [['blackjack', 'cards', 'Blackjack'], ['roulette', 'wheel', 'Ruletka']].map(([k, ic, label]) =>
+      h('button', { type: 'button', class: casinoUi.tab === k ? 'active' : '', onclick: () => { casinoUi.tab = k; render(); } }, icon(ic), h('span', {}, label))));
+    return card('dice', 'Kasyno', h('span', { class: 'pill accent' }, icon('zap'), `${m.ap ?? 0} pkt`),
+      canPlay ? [tabs, casinoUi.tab === 'blackjack' ? renderBlackjack(m, game.casino.bj) : renderRoulette(m, game.casino.roulette)]
+        : emptyState('dice', m.alive ? 'Kasyno działa tylko w trakcie gry.' : 'Wyeliminowani gracze nie mogą grać.'),
+      h('p', { class: 'muted small' }, 'Wyniki widzisz tylko Ty. Gry są natychmiastowe także w trybie turowym.'));
+  }
+
   function addToGroup(g) {
     const others = game.players.filter((p) => !g.members.includes(p.id));
     if (!others.length) return toast('Wszyscy gracze są już w tej grupie.');

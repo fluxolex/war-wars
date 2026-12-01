@@ -333,6 +333,18 @@ export function apiRouter() {
     return { ok: true };
   }));
 
+  // kasyno (gdy w ustawieniach włączono „gambling”)
+  r.post('/api/games/:id/casino', wrap((req) => {
+    playerGuard(req);
+    const b = req.body || {};
+    games.mutate(req.params.id, (s) => {
+      if (b.game === 'blackjack') return engine.blackjack(s, req.user.id, String(b.action));
+      if (b.game === 'roulette') return engine.roulette(s, req.user.id, { bet: String(b.bet), number: b.number, amount: b.amount });
+      throw new engine.GameError('Nieznana gra.');
+    });
+    return { game: engine.viewFor(games.loadGame(req.params.id), req.user.id) };
+  }));
+
   // grupy (nieformalne sojusze) – widoczne tylko dla członków
   r.get('/api/games/:id/groups', wrap((req) => {
     playerGuard(req);

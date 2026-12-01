@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   giftInRangeOnly: true,     // punkt można podarować tylko graczowi w zasięgu
   showGiftSender: true,      // obdarowany widzi kto dał punkt
   showAttacker: false,       // zaatakowany widzi kto go zaatakował
+  gambling: false,           // kasyno: blackjack i ruletka za punkty akcji
   lives: 3,
   startRange: 1,
   startAP: 1,
@@ -37,7 +38,7 @@ const NUMS = {
   startAP: [0, 50],
   upgradeCost: [1, 50],
 };
-const BOOLS = ['wrap', 'diagonal', 'giftInRangeOnly', 'showGiftSender', 'showAttacker'];
+const BOOLS = ['wrap', 'diagonal', 'giftInRangeOnly', 'showGiftSender', 'showAttacker', 'gambling'];
 
 export function sanitizeSettings(input = {}, base = DEFAULT_SETTINGS) {
   const s = { ...base };
@@ -520,6 +521,140 @@ export function resign(state, playerId, now = Date.now()) {
   checkWin(state, now);
 }
 
+// ---------- kasyno (opcja „gambling”) ----------
+// Wyniki gier są prywatne – trafiają tylko do dziennika gracza.
+
+export const BJ_BET = 2;
+const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const SUITS = ['S', 'H', 'D', 'C'];
+const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+export const ROULETTE_BETS = {
+  red: { mult: 1, label: 'czerwone', win: (n) => RED_NUMBERS.has(n) },
+  black: { mult: 1, label: 'czarne', win: (n) => n > 0 && !RED_NUMBERS.has(n) },
+  even: { mult: 1, label: 'parzyste', win: (n) => n > 0 && n % 2 === 0 },
+  odd: { mult: 1, label: 'nieparzyste', win: (n) => n % 2 === 1 },
+  low: { mult: 1, label: '1–18', win: (n) => n >= 1 && n <= 18 },
+  high: { mult: 1, label: '19–36', win: (n) => n >= 19 },
+  dozen1: { mult: 2, label: '1–12', win: (n) => n >= 1 && n <= 12 },
+  dozen2: { mult: 2, label: '13–24', win: (n) => n >= 13 && n <= 24 },
+  dozen3: { mult: 2, label: '25–36', win: (n) => n >= 25 },
+  number: { mult: 35, label: 'numer', win: (n, num) => n === num },
+};
+export const rouletteColor = (n) => (n === 0 ? 'green' : RED_NUMBERS.has(n) ? 'red' : 'black');
+
+function casinoFor(state, playerId) {
+  if (!state.settings.gambling) fail('Hazard jest wyłączony w tej grze.');
+  if (state.status !== 'running') fail('Gra nie jest w toku.');
+  const p = state.players[playerId] || fail('Nie jesteś graczem w tej grze.');
+  if (!p.alive) fail('Zostałeś wyeliminowany.');
+  state.casino ||= {};
+  const c = (state.casino[playerId] ||= { bj: null, roulette: [] });
+  return { p, c };
+}
+
+export function handTotal(cards) {
+  let total = 0, aces = 0;
+  for (const card of cards) {
+    const r = card.slice(0, -1);
+    if (r === 'A') { aces++; total += 11; } else total += ['J', 'Q', 'K'].includes(r) ? 10 : Number(r);
+  }
+  while (total > 21 && aces) { total -= 10; aces--; }
+  return total;
+}
+const isBlackjack = (cards) => cards.length === 2 && handTotal(cards) === 21;
+
+function settleBlackjack(state, p, c, now) {
+  const bj = c.bj;
+  const pBJ = isBlackjack(bj.player) && !bj.doubled;
+  // krupier dobiera do 17, chyba że gracz ma blackjacka albo furę
+  while (!pBJ && handTotal(bj.player) <= 21 && handTotal(bj.dealer) < 17) bj.dealer.push(bj.deck.pop());
+  const pt = handTotal(bj.player), dt = handTotal(bj.dealer);
+  const dBJ = isBlackjack(bj.dealer);
+  let result, payout;
+  if (pBJ && !dBJ) { result = 'blackjack'; payout = bj.bet + Math.floor(bj.bet * 1.5); }
+  else if (pBJ && dBJ) { result = 'push'; payout = bj.bet; }
+  else if (dBJ) { result = 'lose'; payout = 0; }
+  else if (pt > 21) { result = 'bust'; payout = 0; }
+  else if (dt > 21 || pt > dt) { result = 'win'; payout = bj.bet * 2; }
+  else if (pt === dt) { result = 'push'; payout = bj.bet; }
+  else { result = 'lose'; payout = 0; }
+  p.ap += payout;
+  Object.assign(bj, { status: 'done', result, payout });
+  delete bj.deck;
+  const txt = { blackjack: 'Blackjack!', win: 'Wygrana w blackjacku', push: 'Remis w blackjacku', lose: 'Przegrana w blackjacku', bust: 'Fura w blackjacku' }[result];
+  const net = payout - bj.bet;
+  addLog(state, p.id, `${txt} (${pt} vs ${dt}) – ${net > 0 ? `+${net}` : net} pkt.`, now);
+}
+
+export function blackjack(state, playerId, action, now = Date.now(), rnd = Math.random) {
+  const { p, c } = casinoFor(state, playerId);
+  const bj = c.bj;
+  const playing = bj?.status === 'playing';
+  if (action === 'deal') {
+    if (playing) fail('Najpierw dokończ bieżące rozdanie.');
+    if (p.ap < BJ_BET) fail(`Za mało punktów akcji (stawka ${BJ_BET}).`);
+    p.ap -= BJ_BET;
+    const deck = shuffle(SUITS.flatMap((s) => RANKS.map((r) => r + s)), rnd);
+    c.bj = { deck, player: [deck.pop(), deck.pop()], dealer: [deck.pop(), deck.pop()], bet: BJ_BET, doubled: false, status: 'playing' };
+    if (isBlackjack(c.bj.player) || isBlackjack(c.bj.dealer)) settleBlackjack(state, p, c, now);
+    return c.bj;
+  }
+  if (!playing) fail('Nie ma rozdania w toku.');
+  if (action === 'hit') {
+    bj.player.push(bj.deck.pop());
+    if (handTotal(bj.player) >= 21) settleBlackjack(state, p, c, now);
+  } else if (action === 'stand') {
+    settleBlackjack(state, p, c, now);
+  } else if (action === 'double') {
+    if (bj.player.length !== 2) fail('Podwoić można tylko na początku rozdania.');
+    if (p.ap < bj.bet) fail(`Za mało punktów akcji (potrzeba ${bj.bet}).`);
+    p.ap -= bj.bet;
+    bj.bet *= 2;
+    bj.doubled = true;
+    bj.player.push(bj.deck.pop());
+    settleBlackjack(state, p, c, now);
+  } else fail('Nieznany ruch.');
+  return c.bj;
+}
+
+export function roulette(state, playerId, { bet, number, amount }, now = Date.now(), rnd = Math.random) {
+  const { p, c } = casinoFor(state, playerId);
+  const def = ROULETTE_BETS[bet] || fail('Nieznany zakład.');
+  const amt = Math.floor(Number(amount));
+  if (!(amt >= 1)) fail('Stawka musi wynosić co najmniej 1 pkt.');
+  if (p.ap < amt) fail('Za mało punktów akcji.');
+  const num = bet === 'number' ? Number(number) : null;
+  if (bet === 'number' && !(Number.isInteger(num) && num >= 0 && num <= 36)) fail('Wybierz numer od 0 do 36.');
+  p.ap -= amt;
+  const n = Math.floor(rnd() * 37);
+  const won = def.win(n, num);
+  const payout = won ? amt * (def.mult + 1) : 0;
+  p.ap += payout;
+  const spin = { n, color: rouletteColor(n), bet, number: num, amount: amt, payout, t: now };
+  c.roulette.unshift(spin);
+  c.roulette.length = Math.min(c.roulette.length, 12);
+  const label = bet === 'number' ? `numer ${num}` : def.label;
+  addLog(state, p.id, `Ruletka: wypadło ${n} (zakład: ${label}, ${amt} pkt) – ${won ? `wygrana +${payout - amt}` : `przegrana -${amt}`} pkt.`, now);
+  return spin;
+}
+
+function casinoView(state, userId) {
+  if (!state.settings.gambling) return null;
+  const c = state.casino?.[userId];
+  if (!c) return { bj: null, roulette: [] };
+  let bj = null;
+  if (c.bj) {
+    const hidden = c.bj.status === 'playing';
+    bj = {
+      status: c.bj.status, bet: c.bj.bet, doubled: c.bj.doubled, result: c.bj.result, payout: c.bj.payout,
+      player: c.bj.player, playerTotal: handTotal(c.bj.player),
+      dealer: hidden ? [c.bj.dealer[0], null] : c.bj.dealer,
+      dealerTotal: hidden ? handTotal([c.bj.dealer[0]]) : handTotal(c.bj.dealer),
+    };
+  }
+  return { bj, roulette: c.roulette };
+}
+
 // ---------- widok gracza (mgła wojny) ----------
 
 export function viewFor(state, userId) {
@@ -547,6 +682,7 @@ export function viewFor(state, userId) {
     meId: me ? userId : null,
     players,
     queue: me ? state.queue[userId] : [],
+    casino: me ? casinoView(state, userId) : null,
     log: state.log.filter((l) => l.to === null || l.to === userId).slice(-300),
   };
 }

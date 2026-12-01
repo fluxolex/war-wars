@@ -134,3 +134,104 @@ test('widok ukrywa życia i zasięg innych', () => {
   assert.equal(other.hp, undefined);
   assert.equal(other.range, undefined);
 });
+
+// ---------- kasyno ----------
+const casinoGame = (ap = 10) => {
+  const st = mk(2, { gambling: true, startAP: ap });
+  return st;
+};
+// rozdanie z ustalonymi kartami: gracz, gracz, krupier, krupier, a dalej kolejne karty do dobrania
+function dealWith(st, cards) {
+  const d = [...cards];
+  st.players.p0.ap -= E.BJ_BET;
+  st.casino = { p0: { roulette: [], bj: { player: [d.shift(), d.shift()], dealer: [d.shift(), d.shift()], deck: d.reverse(), bet: E.BJ_BET, doubled: false, status: 'playing' } } };
+  return st.casino.p0.bj;
+}
+
+test('blackjack: rozdanie pobiera stawkę 2 pkt', () => {
+  const st = casinoGame(10);
+  E.blackjack(st, 'p0', 'deal', 0, () => 0.3);
+  const bj = st.casino.p0.bj;
+  assert.equal(bj.player.length, 2);
+  assert.equal(st.players.p0.ap, bj.status === 'playing' ? 8 : 8 + bj.payout);
+});
+
+test('hazard domyślnie wyłączony', () => {
+  const st = mk(2, { startAP: 5 });
+  assert.equal(st.settings.gambling, false);
+  assert.throws(() => E.blackjack(st, 'p0', 'deal'), /wyłączony/);
+  assert.throws(() => E.roulette(st, 'p0', { bet: 'red', amount: 1 }), /wyłączony/);
+  assert.equal(E.viewFor(st, 'p0').casino, null);
+});
+
+test('blackjack: sumy z asami', () => {
+  assert.equal(E.handTotal(['AS', 'KH']), 21);
+  assert.equal(E.handTotal(['AS', 'AH', '9C']), 21);
+  assert.equal(E.handTotal(['AS', '9H', '5C']), 15);
+  assert.equal(E.handTotal(['KS', 'QH', '5C']), 25);
+});
+
+test('blackjack: stawka 2, blackjack płaci +3, wygrana +2, fura -2', () => {
+  // blackjack gracza: ustawiamy rękę i rozliczamy przez „stand”
+  let st = casinoGame(10);
+  let bj = dealWith(st, ['AS', 'KH', '9C', '8D']);
+  assert.equal(st.players.p0.ap, 8);
+  E.blackjack(st, 'p0', 'stand');
+  assert.equal(bj.result, 'blackjack');
+  assert.equal(st.players.p0.ap, 13); // 8 + 5
+
+  st = casinoGame(10);
+  bj = dealWith(st, ['10S', '9H', '10C', '7D']);
+  E.blackjack(st, 'p0', 'stand');
+  assert.equal(bj.result, 'win');
+  assert.equal(st.players.p0.ap, 12); // 8 + 4
+
+  st = casinoGame(10);
+  bj = dealWith(st, ['10S', '6H', '10C', '7D', 'KC']);
+  E.blackjack(st, 'p0', 'hit');
+  assert.equal(bj.result, 'bust');
+  assert.equal(st.players.p0.ap, 8);
+
+  st = casinoGame(10);
+  bj = dealWith(st, ['10S', '7H', '10C', '7D']);
+  E.blackjack(st, 'p0', 'stand');
+  assert.equal(bj.result, 'push');
+  assert.equal(st.players.p0.ap, 10);
+});
+
+test('blackjack: krupier dobiera do 17, podwojenie podwaja stawkę', () => {
+  const st = casinoGame(10);
+  const bj = dealWith(st, ['6S', '5H', '10C', '4D', 'KC', '8H']);
+  E.blackjack(st, 'p0', 'double'); // gracz dostaje K -> 21, krupier 14 + 8 = 22
+  assert.equal(bj.bet, 4);
+  assert.equal(E.handTotal(bj.dealer), 22);
+  assert.equal(bj.result, 'win');
+  assert.equal(st.players.p0.ap, 6 + 8);
+});
+
+test('blackjack: brak punktów i podwójne rozdanie zablokowane', () => {
+  const st = casinoGame(1);
+  assert.throws(() => E.blackjack(st, 'p0', 'deal'), /Za mało/);
+  const st2 = casinoGame(10);
+  dealWith(st2, ['10S', '7H', '10C', '7D']);
+  assert.throws(() => E.blackjack(st2, 'p0', 'deal'), /dokończ/);
+  // karta zakryta krupiera jest ukryta w widoku
+  const v = E.viewFor(st2, 'p0');
+  assert.equal(v.casino.bj.dealer[1], null);
+  assert.equal(E.viewFor(st2, 'p1').casino.bj, null);
+});
+
+test('ruletka: wypłaty i zero', () => {
+  const rndFor = (n) => () => (n + 0.5) / 37;
+  let st = casinoGame(10);
+  E.roulette(st, 'p0', { bet: 'red', amount: 3 }, 0, rndFor(1)); // 1 = czerwone
+  assert.equal(st.players.p0.ap, 13);
+  E.roulette(st, 'p0', { bet: 'red', amount: 3 }, 0, rndFor(0)); // zero
+  assert.equal(st.players.p0.ap, 10);
+  E.roulette(st, 'p0', { bet: 'number', number: 17, amount: 1 }, 0, rndFor(17));
+  assert.equal(st.players.p0.ap, 45);
+  E.roulette(st, 'p0', { bet: 'dozen3', amount: 5 }, 0, rndFor(30));
+  assert.equal(st.players.p0.ap, 55);
+  assert.throws(() => E.roulette(st, 'p0', { bet: 'red', amount: 999 }), /Za mało/);
+  assert.equal(st.casino.p0.roulette[0].n, 30);
+});
