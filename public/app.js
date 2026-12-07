@@ -474,6 +474,7 @@ const SETTING_LABELS = {
   placement: { random: 'Losowo', rowcol: 'Jeden gracz na wiersz i kolumnę', even: 'Równe odstępy', choose: 'Gracze wybierają pozycję' },
   updateMode: { dynamic: 'Dynamiczna (od razu)', turn: 'Turowa (rozliczenie co turę)' },
   killReward: { none: 'Brak', point: '+1 punkt akcji', steal: 'Przejęcie punktów ofiary' },
+  ghostVote: { off: 'Wyłączone', percent: 'Próg procentowy', count: 'Minimalna liczba głosów' },
 };
 function settingsForm(s, editable, onSave) {
   const dis = !editable;
@@ -513,7 +514,10 @@ function settingsForm(s, editable, onSave) {
       C(chk('showGiftSender'), 'Gracz widzi, kto dał mu punkt'),
       C(chk('showAttacker'), 'Widać, kto Cię zaatakował')),
     group('dice', 'Dodatki',
-      C(chk('gambling'), 'Hazard – blackjack i ruletka za punkty akcji')),
+      C(chk('gambling'), 'Hazard – blackjack i ruletka za punkty akcji'),
+      L('Głosowanie poległych', sel('ghostVote'), 'polegli wybierają, kto dostanie dodatkowy punkt w następnej turze'),
+      L('Próg procentowy (%)', num('ghostVotePercent', 1, 100), 'ile % poległych musi zagłosować na zwycięzcę'),
+      L('Minimalna liczba głosów', num('ghostVoteCount', 1, 100), 'ile głosów potrzeba w trybie „liczba głosów”')),
     editable ? h('div', { class: 'row' }, btn('save', 'Zapisz ustawienia', { onclick: () => {
       const out = { apIntervalMinutes: Number(ivVal.value) * Number(ivUnit.value), startAt: startAt.value ? new Date(startAt.value).toISOString() : null };
       for (const [k, input] of Object.entries(el)) out[k] = input.type === 'checkbox' ? input.checked : input.tagName === 'SELECT' ? input.value : Number(input.value);
@@ -611,6 +615,7 @@ const cellName = (x, y) => `${colName(x)}${y + 1}`;
 // ikona dla wpisu dziennika (na podstawie treści)
 function logIcon(text) {
   if (/^Ruletka/.test(text)) return 'wheel';
+  if (/[Pp]olegli|głos/.test(text)) return 'users';
   if (/blackjack/i.test(text)) return 'cards';
   if (/wyeliminowan|poddał/.test(text)) return 'skull';
   if (/wygrywa|Remis/.test(text)) return 'trophy';
@@ -662,6 +667,11 @@ async function viewGame(app, id) {
     if (game.status === 'placement') {
       if (playerAt(x, y) && playerAt(x, y).id !== m.id) return toast('To pole jest zajęte.', { error: true });
       return api(`/api/games/${id}/place`, { x, y }).then((r) => { game = r.game; render(); }).catch(fail);
+    }
+    if (game.status === 'running' && !m.alive && game.ghost?.tally) {
+      const t = playerAt(x, y);
+      if (t) ghostVoteFor(game.ghost.myVote === t.id ? null : t.id);
+      return;
     }
     if (game.status !== 'running' || !m.alive) return;
     const turn = game.settings.updateMode === 'turn';
@@ -801,6 +811,7 @@ async function viewGame(app, id) {
             h('span', { class: 'cost' }, icon('zap'), a.cost),
             iconBtn('x', 'Anuluj', { onclick: () => api(`/api/games/${id}/cancel`, { qid: a.qid }).then((r) => { game = r.game; render(); }).catch(fail) }))))) : null)
         : card('eye', 'Obserwujesz tę grę', null),
+      renderGhostVote(),
       renderCasino(),
       card('users', 'Gracze', h('span', { class: 'count' }, `${alive.length}/${game.players.length}`),
         h('div', { class: 'list' }, [...game.players].sort((a, b) => Number(b.alive) - Number(a.alive)).map((p) => h('div', { class: `item compact${p.alive ? '' : ' fallen'}` },
@@ -820,6 +831,42 @@ async function viewGame(app, id) {
           h('span', { class: 'log-ic' }, icon(logIcon(l.text))), h('span', { class: 'grow' }, l.text), h('time', {}, fmtTime(l.t)))))));
     updateTimer();
   }
+  // ---------- głosowanie poległych ----------
+  async function ghostVoteFor(targetId) {
+    try {
+      const r = await api(`/api/games/${id}/ghost-vote`, { targetId });
+      game = r.game; render();
+      toast(targetId ? `Oddano głos na: ${name(targetId)}` : 'Głos wycofany.');
+    } catch (e) { fail(e); }
+  }
+  function renderGhostVote() {
+    const g = game.ghost, m = me();
+    if (!g || !m || game.status !== 'running') return null;
+    const rule = game.settings.ghostVote === 'percent'
+      ? `Punkt dostaje gracz z największą liczbą głosów, jeśli zagłosuje na niego co najmniej ${game.settings.ghostVotePercent}% poległych (teraz: ${g.required} z ${g.fallen}).`
+      : `Punkt dostaje gracz z największą liczbą głosów, jeśli zbierze co najmniej ${g.required} gł. Remis – nikt.`;
+    if (m.alive) {
+      return g.fallen ? h('div', { class: 'note' }, icon('users'),
+        `Polegli (${g.fallen}) głosują, kto dostanie dodatkowy punkt w następnej turze. Głosy są tajne.`) : null;
+    }
+    const alive = game.players.filter((p) => p.alive);
+    const max = Math.max(g.required, ...Object.values(g.tally), 1);
+    return card('users', 'Głos poległych', h('span', { class: 'pill' }, `próg: ${g.required}`),
+      h('p', { class: 'muted small' }, 'Wybierz żywego gracza, który dostanie dodatkowy punkt akcji przy następnej turze. Możesz też kliknąć jego pionek na planszy.'),
+      h('div', { class: 'list' }, alive.map((p) => {
+        const votes = g.tally[p.id] || 0;
+        const mine = g.myVote === p.id;
+        return h('div', { class: `item compact gv${mine ? ' voted' : ''}` },
+          h('span', { class: 'token sm', style: { '--c': p.color } }, initials(p.name)),
+          h('div', { class: 'grow' },
+            h('div', { class: 'gv-row' }, h('span', {}, p.name), h('b', {}, `${votes} gł.`)),
+            h('div', { class: 'gv-bar' }, h('i', { style: { width: `${(votes / max) * 100}%` } }), h('s', { style: { left: `${(g.required / max) * 100}%` } }))),
+          mine ? btn('x', 'Cofnij', { class: 'ghost small', onclick: () => ghostVoteFor(null) })
+            : btn('check', 'Głosuj', { class: 'small', onclick: () => ghostVoteFor(p.id) }));
+      })),
+      h('p', { class: 'muted small' }, rule, ' Głosy zerują się po każdej turze.'));
+  }
+
   // ---------- kasyno ----------
   async function casino(body) {
     if (casinoUi.busy) return;

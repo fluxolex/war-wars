@@ -16,6 +16,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   showGiftSender: true,      // obdarowany widzi kto dał punkt
   showAttacker: false,       // zaatakowany widzi kto go zaatakował
   gambling: false,           // kasyno: blackjack i ruletka za punkty akcji
+  ghostVote: 'off',          // głosowanie poległych o dodatkowy punkt: off | percent | count
+  ghostVotePercent: 50,      // percent: zwycięzca potrzebuje głosów od tylu % poległych
+  ghostVoteCount: 2,         // count: zwycięzca potrzebuje co najmniej tylu głosów
   lives: 3,
   startRange: 1,
   startAP: 1,
@@ -23,6 +26,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const ENUMS = {
+  ghostVote: ['off', 'percent', 'count'],
   shrink: ['none', 'empty', 'edges'],
   placement: ['random', 'rowcol', 'even', 'choose'],
   updateMode: ['dynamic', 'turn'],
@@ -37,6 +41,8 @@ const NUMS = {
   startRange: [1, 50],
   startAP: [0, 50],
   upgradeCost: [1, 50],
+  ghostVotePercent: [1, 100],
+  ghostVoteCount: [1, 100],
 };
 const BOOLS = ['wrap', 'diagonal', 'giftInRangeOnly', 'showGiftSender', 'showAttacker', 'gambling'];
 
@@ -493,6 +499,7 @@ export function runTick(state, now = Date.now(), rnd = Math.random) {
   }
   for (const p of alivePlayers(state)) p.ap += 1;
   addLog(state, null, `Tura ${state.tick}: każdy żywy gracz otrzymał 1 punkt akcji.`, now);
+  resolveGhostVote(state, now);
   shrinkBoard(state, now);
   state.nextTickAt = (state.nextTickAt ?? now) + state.settings.apIntervalMinutes * 60000;
   return true;
@@ -655,6 +662,75 @@ function casinoView(state, userId) {
   return { bj, roulette: c.roulette };
 }
 
+// ---------- głosowanie poległych ----------
+// Wyeliminowani gracze głosują, kto z żywych dostanie dodatkowy punkt przy następnej turze.
+// Punkt dostaje gracz z największą liczbą głosów (bez remisu), jeśli osiągnął wymagany próg.
+
+const ghostEnabled = (state) => state.settings.ghostVote && state.settings.ghostVote !== 'off';
+const fallen = (state) => Object.values(state.players).filter((p) => !p.alive);
+
+export function ghostVotesRequired(state) {
+  const s = state.settings;
+  if (s.ghostVote === 'percent') return Math.max(1, Math.ceil((fallen(state).length * (s.ghostVotePercent ?? 50)) / 100));
+  return s.ghostVoteCount ?? 2;
+}
+
+function ghostTally(state) {
+  const tally = {};
+  for (const [voter, target] of Object.entries(state.ghostVotes || {})) {
+    if (state.players[voter]?.alive) continue; // głosują tylko polegli
+    if (!state.players[target]?.alive) continue; // głos na nieżyjącego przepada
+    tally[target] = (tally[target] || 0) + 1;
+  }
+  return tally;
+}
+
+export function ghostVote(state, voterId, targetId, now = Date.now()) {
+  if (!ghostEnabled(state)) fail('Głosowanie poległych jest wyłączone w tej grze.');
+  if (state.status !== 'running') fail('Gra nie jest w toku.');
+  const voter = state.players[voterId] || fail('Nie jesteś graczem w tej grze.');
+  if (voter.alive) fail('Głosować mogą tylko polegli gracze.');
+  state.ghostVotes ||= {};
+  if (!targetId) {
+    delete state.ghostVotes[voterId];
+    addLog(state, voterId, 'Wycofałeś swój głos.', now);
+    return;
+  }
+  const target = state.players[targetId];
+  if (!target?.alive) fail('Można głosować tylko na żywego gracza.');
+  state.ghostVotes[voterId] = targetId;
+  addLog(state, voterId, `Zagłosowałeś na gracza ${target.name}.`, now);
+}
+
+function resolveGhostVote(state, now) {
+  if (!ghostEnabled(state)) return;
+  const tally = ghostTally(state);
+  state.ghostVotes = {};
+  const entries = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) return;
+  const [winnerId, votes] = entries[0];
+  const required = ghostVotesRequired(state);
+  const tie = entries[1] && entries[1][1] === votes;
+  for (const p of fallen(state)) {
+    addLog(state, p.id, tie ? `Głosowanie poległych: remis (${votes} gł.) – nikt nie dostaje punktu.`
+      : votes < required ? `Głosowanie poległych: ${state.players[winnerId].name} miał ${votes} gł., potrzeba ${required} – nikt nie dostaje punktu.`
+        : `Głosowanie poległych: punkt dostaje ${state.players[winnerId].name} (${votes} gł.).`, now);
+  }
+  if (tie || votes < required) return;
+  const w = state.players[winnerId];
+  w.ap += 1;
+  addLog(state, w.id, 'Polegli wybrali Ciebie – dostajesz dodatkowy punkt akcji!', now);
+  addLog(state, null, 'Polegli przyznali komuś dodatkowy punkt akcji.', now);
+}
+
+function ghostView(state, userId) {
+  if (!ghostEnabled(state)) return null;
+  const me = state.players[userId];
+  const base = { required: ghostVotesRequired(state), fallen: fallen(state).length };
+  if (!me || me.alive) return base; // żywi nie widzą głosów
+  return { ...base, myVote: state.ghostVotes?.[userId] ?? null, tally: ghostTally(state) };
+}
+
 // ---------- widok gracza (mgła wojny) ----------
 
 export function viewFor(state, userId) {
@@ -683,6 +759,7 @@ export function viewFor(state, userId) {
     players,
     queue: me ? state.queue[userId] : [],
     casino: me ? casinoView(state, userId) : null,
+    ghost: me ? ghostView(state, userId) : null,
     log: state.log.filter((l) => l.to === null || l.to === userId).slice(-300),
   };
 }

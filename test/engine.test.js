@@ -235,3 +235,48 @@ test('ruletka: wypłaty i zero', () => {
   assert.throws(() => E.roulette(st, 'p0', { bet: 'red', amount: 999 }), /Za mało/);
   assert.equal(st.casino.p0.roulette[0].n, 30);
 });
+
+// ---------- głosowanie poległych ----------
+const ghostGame = (s) => {
+  const st = mk(6, { startAP: 0, shrink: 'none', ...s });
+  for (const id of ['p2', 'p3', 'p4', 'p5']) st.players[id].alive = false; // 4 poległych, żyją p0 i p1
+  return st;
+};
+const ap = (st) => [st.players.p0.ap, st.players.p1.ap];
+
+test('głos poległych: domyślnie wyłączony, głosują tylko polegli na żywych', () => {
+  assert.throws(() => E.ghostVote(mk(3), 'p2', 'p0'), /wyłączone/);
+  const st = ghostGame({ ghostVote: 'count', ghostVoteCount: 2 });
+  assert.throws(() => E.ghostVote(st, 'p0', 'p1'), /tylko polegli/);
+  assert.throws(() => E.ghostVote(st, 'p2', 'p3'), /żywego/);
+  E.ghostVote(st, 'p2', 'p1');
+  assert.equal(E.viewFor(st, 'p2').ghost.tally.p1, 1);
+  assert.equal(E.viewFor(st, 'p0').ghost.tally, undefined); // żywi nie widzą głosów
+});
+
+test('głos poległych: próg liczbowy, remis, zerowanie po turze', () => {
+  const st = ghostGame({ ghostVote: 'count', ghostVoteCount: 2 });
+  E.ghostVote(st, 'p2', 'p1');
+  E.runTick(st, 1);
+  assert.deepEqual(ap(st), [1, 1]); // 1 głos < 2
+  E.ghostVote(st, 'p2', 'p1'); E.ghostVote(st, 'p3', 'p1'); E.ghostVote(st, 'p4', 'p0');
+  E.runTick(st, 2);
+  assert.deepEqual(ap(st), [2, 3]);
+  assert.deepEqual(st.ghostVotes, {});
+  E.ghostVote(st, 'p2', 'p1'); E.ghostVote(st, 'p3', 'p1'); E.ghostVote(st, 'p4', 'p0'); E.ghostVote(st, 'p5', 'p0');
+  E.runTick(st, 3);
+  assert.deepEqual(ap(st), [3, 4]); // remis 2:2 – nikt
+});
+
+test('głos poległych: próg procentowy i wycofanie głosu', () => {
+  const st = ghostGame({ ghostVote: 'percent', ghostVotePercent: 75 }); // 75% z 4 = 3 głosy
+  assert.equal(E.ghostVotesRequired(st), 3);
+  E.ghostVote(st, 'p2', 'p0'); E.ghostVote(st, 'p3', 'p0'); E.ghostVote(st, 'p4', 'p0');
+  E.ghostVote(st, 'p4', null);
+  E.runTick(st, 1);
+  assert.deepEqual(ap(st), [1, 1]);
+  E.ghostVote(st, 'p2', 'p0'); E.ghostVote(st, 'p3', 'p0'); E.ghostVote(st, 'p4', 'p0');
+  E.runTick(st, 2);
+  assert.deepEqual(ap(st), [3, 2]);
+  assert.ok(st.log.some((l) => l.to === 'p0' && /Polegli wybrali/.test(l.text)));
+});

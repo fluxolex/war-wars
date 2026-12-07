@@ -78,6 +78,7 @@ Email + hasło działa od razu. Logowanie przez serwisy zewnętrzne włącza si�
 | Widać, kto Cię zaatakował | tak / nie |
 | Życia, startowy zasięg, startowe punkty, koszt zasięgu | liczby |
 | Hazard | wyłączony (domyślnie) / włączony – blackjack i ruletka za punkty akcji |
+| Głosowanie poległych | wyłączone (domyślnie) / próg procentowy / minimalna liczba głosów |
 
 ### Kasyno (opcja „Hazard”)
 
@@ -86,6 +87,14 @@ Email + hasło działa od razu. Logowanie przez serwisy zewnętrzne włącza si�
 - **Ruletka europejska** (0–36) – dowolna stawka od 1 pkt: kolor, parzyste/nieparzyste, 1–18/19–36 płacą 1:1,
   tuziny 2:1, pojedynczy numer 35:1. Zero przegrywa wszystkie zakłady poza numerem 0.
 - Wyniki widzi tylko grający gracz; gry rozliczają się od razu, także w trybie turowym.
+
+### Głosowanie poległych
+
+- Wyeliminowani gracze głosują, który żywy gracz dostanie **dodatkowy punkt akcji** przy następnej turze
+  (przycisk w panelu „Głos poległych” albo kliknięcie pionka na planszy). Głos można zmienić lub wycofać.
+- Punkt dostaje gracz z największą liczbą głosów, jeśli spełnia próg: **procentowy** (np. 50% poległych,
+  zaokrąglane w górę) albo **liczbowy** (np. co najmniej 2 głosy). Remis – nikt nie dostaje punktu.
+- Głosy są tajne: żywi widzą tylko, że głosowanie trwa; wynik zna obdarowany i polegli. Głosy zerują się co turę.
 
 Tryb turowy rozlicza akcje w kolejności: zasięg → prezenty → ruchy (jeśli kilku graczy wchodzi na to samo pole,
 nikt nie wchodzi) → ataki (jednocześnie). Nieudane akcje zwracają punkty.

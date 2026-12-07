@@ -450,3 +450,11 @@ body.is-login main { max-width: 1100px; }
   .dropdown { right: -50px; }
   .seg-3 button span { display: none; }
 }
+
+/* ---------- głos poległych ---------- */
+.gv.voted { border-color: var(--accent); background: var(--accent-soft); }
+.gv-row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.gv-row b { font-variant-numeric: tabular-nums; }
+.gv-bar { position: relative; height: 6px; border-radius: 3px; background: var(--line, rgba(255,255,255,.08)); margin-top: 6px; }
+.gv-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); transition: width .3s; }
+.gv-bar s { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fg); opacity: .7; text-decoration: none; }

@@ -333,6 +333,13 @@ export function apiRouter() {
     return { ok: true };
   }));
 
+  // głosowanie poległych
+  r.post('/api/games/:id/ghost-vote', wrap((req) => {
+    playerGuard(req);
+    games.mutate(req.params.id, (s) => engine.ghostVote(s, req.user.id, req.body?.targetId || null));
+    return { game: engine.viewFor(games.loadGame(req.params.id), req.user.id) };
+  }));
+
   // kasyno (gdy w ustawieniach włączono „gambling”)
   r.post('/api/games/:id/casino', wrap((req) => {
     playerGuard(req);
